@@ -1022,6 +1022,22 @@ public interface OdeMessages extends Messages, ComponentTranslations {
   @Description("ARIA label for properties region landmark.")
   String propertiesAriaLabel();
 
+  @DefaultMessage("Search properties...")
+  @Description("Placeholder text shown in the properties panel search box.")
+  String searchPropertiesPlaceholder();
+
+  @DefaultMessage("Search properties")
+  @Description("ARIA label for the properties panel search box.")
+  String propertiesSearchAriaLabel();
+
+  @DefaultMessage("Clear property search")
+  @Description("ARIA label for the clear property search button.")
+  String clearPropertiesSearchAriaLabel();
+
+  @DefaultMessage("No matching properties found.")
+  @Description("Message displayed when no properties match the search query.")
+  String noMatchingPropertiesMessage();
+
   // Used in boxes/SourceStructureBox.java
 
   @DefaultMessage("Components")

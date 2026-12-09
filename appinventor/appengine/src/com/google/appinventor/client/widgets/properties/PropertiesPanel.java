@@ -10,12 +10,24 @@ import static com.google.appinventor.client.Ode.MESSAGES;
 
 import com.google.appinventor.client.explorer.project.ComponentDatabaseChangeListener;
 
+import com.google.gwt.event.dom.client.BlurEvent;
+import com.google.gwt.event.dom.client.BlurHandler;
+import com.google.gwt.event.dom.client.ChangeEvent;
+import com.google.gwt.event.dom.client.ChangeHandler;
+import com.google.gwt.event.dom.client.ClickEvent;
+import com.google.gwt.event.dom.client.ClickHandler;
+import com.google.gwt.event.dom.client.KeyCodes;
+import com.google.gwt.event.dom.client.KeyUpEvent;
+import com.google.gwt.event.dom.client.KeyUpHandler;
+import com.google.gwt.user.client.ui.Button;
 import com.google.gwt.user.client.ui.Composite;
 import com.google.gwt.user.client.ui.FlowPanel;
 import com.google.gwt.user.client.ui.HTML;
 import com.google.gwt.user.client.ui.Label;
+import com.google.gwt.user.client.ui.TextBox;
 import com.google.gwt.user.client.ui.Widget;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -29,11 +41,25 @@ import java.util.TreeSet;
  */
 public class PropertiesPanel extends Composite implements ComponentDatabaseChangeListener {
 
+  private static class PropertyEntry {
+    final FlowPanel row;
+    final String searchableText;
+
+    PropertyEntry(FlowPanel row, String searchableText) {
+      this.row = row;
+      this.searchableText = searchableText;
+    }
+  }
+
   // UI elements
   private final FlowPanel panel;
   private final Label componentName;
+  private final TextBox searchBox;
+  private final Button clearSearchButton;
+  private final Label noMatchesLabel;
   private final Map<String, FlowPanel> propertyPanels;
   private final Map<String, CollapsibleCategoryPanel> headers;
+  private final Map<String, List<PropertyEntry>> categoryEntries;
   // Optional widget rendered below all property categories (e.g. "View Data" button).
   private Widget extensionWidget = null;
 
@@ -47,14 +73,66 @@ public class PropertiesPanel extends Composite implements ComponentDatabaseChang
 
     propertyPanels = new HashMap<String, FlowPanel>();
     headers = new HashMap<String, CollapsibleCategoryPanel>();
+    categoryEntries = new HashMap<String, List<PropertyEntry>>();
 
     componentName = new Label("");
     componentName.setStyleName("ode-PropertiesComponentName");
     outerPanel.add(componentName);
 
+    searchBox = new TextBox();
+    searchBox.setStyleName("ode-PropertiesSearchInput");
+    searchBox.getElement().setPropertyString("placeholder", MESSAGES.searchPropertiesPlaceholder());
+    searchBox.getElement().setAttribute("aria-label", MESSAGES.propertiesSearchAriaLabel());
+    searchBox.addKeyUpHandler(new KeyUpHandler() {
+      @Override
+      public void onKeyUp(KeyUpEvent event) {
+        if (event.getNativeKeyCode() == KeyCodes.KEY_ESCAPE) {
+          clearSearch();
+        } else {
+          applySearchFilter();
+        }
+      }
+    });
+    searchBox.addChangeHandler(new ChangeHandler() {
+      @Override
+      public void onChange(ChangeEvent event) {
+        applySearchFilter();
+      }
+    });
+    searchBox.addBlurHandler(new BlurHandler() {
+      @Override
+      public void onBlur(BlurEvent event) {
+        applySearchFilter();
+      }
+    });
+
+    clearSearchButton = new Button("\u2715");
+    clearSearchButton.setStyleName("ode-PropertiesSearchClear");
+    clearSearchButton.setVisible(false);
+    clearSearchButton.getElement().setAttribute(
+        "aria-label", MESSAGES.clearPropertiesSearchAriaLabel());
+    clearSearchButton.addClickHandler(new ClickHandler() {
+      @Override
+      public void onClick(ClickEvent event) {
+        clearSearch();
+        searchBox.setFocus(true);
+      }
+    });
+
+    FlowPanel searchBar = new FlowPanel();
+    searchBar.setStyleName("ode-PropertiesSearchBar");
+    searchBar.add(searchBox);
+    searchBar.add(clearSearchButton);
+    outerPanel.add(searchBar);
+
     panel = new FlowPanel();
     panel.setStylePrimaryName("ode-PropertiesPanel");
     outerPanel.add(panel);
+
+    noMatchesLabel = new Label(MESSAGES.noMatchingPropertiesMessage());
+    noMatchesLabel.setStyleName("ode-PropertiesNoMatches");
+    noMatchesLabel.setVisible(false);
+    outerPanel.add(noMatchesLabel);
 
     initWidget(outerPanel);
     outerPanel.getElement().setAttribute("role", "region");
@@ -147,6 +225,15 @@ public class PropertiesPanel extends Composite implements ComponentDatabaseChang
       editor.setAriaLabelledBy(labelId);
       propertyRow.add(editor);
       parent.add(propertyRow);
+
+      String category = property.getCategory();
+      List<PropertyEntry> entries = categoryEntries.get(category);
+      if (entries == null) {
+        entries = new ArrayList<PropertyEntry>();
+        categoryEntries.put(category, entries);
+      }
+      String searchable = (property.getCaption() + " " + property.getName()).toLowerCase();
+      entries.add(new PropertyEntry(propertyRow, searchable));
     }
   }
 
@@ -156,8 +243,10 @@ public class PropertiesPanel extends Composite implements ComponentDatabaseChang
   public void clear() {
     propertyPanels.clear();
     headers.clear();
+    categoryEntries.clear();
     panel.clear();
     componentName.setText("");
+    noMatchesLabel.setVisible(false);
     extensionWidget = null;
   }
 
@@ -171,6 +260,56 @@ public class PropertiesPanel extends Composite implements ComponentDatabaseChang
     clear();
     properties.addToPropertiesPanel(this);
     updateStackPanel();
+    applySearchFilter();
+  }
+
+  private void clearSearch() {
+    searchBox.setText("");
+    applySearchFilter();
+  }
+
+  private void applySearchFilter() {
+    String query = searchBox.getText().trim().toLowerCase();
+    clearSearchButton.setVisible(!query.isEmpty());
+
+    if (query.isEmpty()) {
+      for (Map.Entry<String, CollapsibleCategoryPanel> entry : headers.entrySet()) {
+        String category = entry.getKey();
+        CollapsibleCategoryPanel catPanel = entry.getValue();
+        catPanel.setVisible(true);
+        catPanel.setOpen(!"Advanced".equals(category));
+      }
+      for (List<PropertyEntry> entries : categoryEntries.values()) {
+        for (PropertyEntry propEntry : entries) {
+          propEntry.row.setVisible(true);
+        }
+      }
+      noMatchesLabel.setVisible(false);
+      return;
+    }
+
+    boolean anyMatchesOverall = false;
+    for (Map.Entry<String, CollapsibleCategoryPanel> entry : headers.entrySet()) {
+      String category = entry.getKey();
+      CollapsibleCategoryPanel catPanel = entry.getValue();
+      List<PropertyEntry> entries = categoryEntries.get(category);
+      boolean anyMatchInCategory = false;
+      if (entries != null) {
+        for (PropertyEntry propEntry : entries) {
+          boolean matches = propEntry.searchableText.contains(query);
+          propEntry.row.setVisible(matches);
+          if (matches) {
+            anyMatchInCategory = true;
+            anyMatchesOverall = true;
+          }
+        }
+      }
+      catPanel.setVisible(anyMatchInCategory);
+      if (anyMatchInCategory) {
+        catPanel.setOpen(true);
+      }
+    }
+    noMatchesLabel.setVisible(!anyMatchesOverall);
   }
 
   /**
